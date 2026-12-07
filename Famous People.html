@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Famous People</title>
+<style>
+  :root { --bg:#f2edfa; --ink:#2a1b4d; --muted:#6b5c8a; --card:#ffffff; --accent:#7b2fd1; --line:#dccfee; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; line-height:1.5; }
+  main { max-width: 720px; margin: 0 auto; padding: 48px 20px 64px; }
+  h1 { font-size: clamp(2rem, 6vw, 3rem); margin: 0 0 8px; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); margin: 0 0 30px; max-width: 60ch; font-size: 1.05rem; }
+  form { display:flex; gap:10px; }
+  input { flex:1; font-size:1.1rem; padding:15px 18px; border:2px solid var(--line); border-radius:12px; background:#fff; color:var(--ink); box-shadow:0 4px 16px rgba(123,47,209,.10); }
+  input:focus-visible, button:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+  button { font-family:inherit; cursor:pointer; }
+  .go { font-size:1.05rem; font-weight:600; padding:0 26px; border:0; border-radius:12px; background:var(--accent); color:#fff; box-shadow:0 4px 16px rgba(123,47,209,.25); transition:background .15s; }
+  .go:hover:not(:disabled) { background:#6522b3; }
+  .go:disabled { opacity:.6; cursor:wait; }
+  .chips { display:flex; flex-wrap:wrap; gap:10px; margin-top:18px; }
+  .chip { font-size:.92rem; font-weight:500; padding:8px 16px; border:0; border-radius:999px; background:rgba(123,47,209,.10); color:#4b1d8f; transition:background .15s, color .15s; }
+  .chip:hover { background:var(--accent); color:#fff; }
+  .chip:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+  #status { margin:22px 0; color:var(--muted); min-height:1.5em; }
+  #status.error { color:#b3123f; }
+  .profile { display:flex; gap:18px; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px; }
+  .profile img { width:130px; height:160px; border-radius:8px; object-fit:cover; background:var(--line); flex-shrink:0; }
+  .profile h2 { margin:0; font-size:1.7rem; }
+  .desc { margin:2px 0 10px; color:var(--accent); font-weight:600; }
+  .profile p { margin:0 0 10px; }
+  .facts { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:12px; margin-top:14px; }
+  .fact { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .fact b { display:block; font-size:1.5rem; }
+  .fact span { color:var(--muted); font-size:.9rem; }
+  a { color:var(--ink); }
+  .note { color:var(--muted); font-size:.85rem; margin-top:26px; }
+  @media (max-width:520px) { form { flex-direction:column; } .go { padding:14px; } .profile { flex-direction:column; } .profile img { width:100%; height:220px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Famous People</h1>
+  <p class="sub">A search engine for well-known figures, such as scientists, doctors, writers and poets. Enter a name and it pulls up the photo and all the information available on Wikipedia.</p>
+  <form id="form">
+    <input id="q" type="text" placeholder="e.g. Charles Leclerc" aria-label="Name of a person" autocomplete="off" required>
+    <button class="go" id="go" type="submit">Search</button>
+  </form>
+  <div class="chips" id="chips"></div>
+  <div id="status" role="status"></div>
+  <div id="out"></div>
+  <p class="note">Data from Wikipedia and Wikidata. "Languages" is the number of Wikipedia language editions with an article about the person, a rough sign of how widely known they are.</p>
+</main>
+<script>
+const EXAMPLES = ['Marie Curie', 'Charles Leclerc', 'Leonardo da Vinci', 'Cleopatra', 'Audrey Hepburn', 'Herodotus', 'Nadia Comăneci', 'Ana Aslan'];
+const form = document.getElementById('form');
+const q = document.getElementById('q');
+const go = document.getElementById('go');
+const statusEl = document.getElementById('status');
+const out = document.getElementById('out');
+const chips = document.getElementById('chips');
+const NOT_LANGS = ['commonswiki', 'specieswiki', 'metawiki', 'mediawikiwiki', 'wikidatawiki'];
+
+EXAMPLES.forEach(name => {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'chip';
+  b.textContent = name;
+  b.addEventListener('click', () => { q.value = name; form.requestSubmit(); });
+  chips.appendChild(b);
+});
+
+function setStatus(text, isError) {
+  statusEl.textContent = text;
+  statusEl.className = isError ? 'error' : '';
+}
+
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+
+function fact(value, label) {
+  const f = el('div', undefined, 'fact');
+  f.appendChild(el('b', String(value)));
+  f.appendChild(el('span', label));
+  return f;
+}
+
+// Wikidata time like "+1867-11-07T00:00:00Z" or "-0287-01-01T00:00:00Z" -> signed year
+function yearOf(claims, prop) {
+  const c = claims[prop];
+  if (!c || !c[0].mainsnak.datavalue) return null;
+  const m = /^([+-])(\d+)-/.exec(c[0].mainsnak.datavalue.value.time);
+  if (!m) return null;
+  return (m[1] === '-' ? -1 : 1) * parseInt(m[2], 10);
+}
+
+function showYear(y) {
+  return y < 0 ? Math.abs(y) + ' BC' : String(y);
+}
+
+async function getJSON(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('Request failed (' + res.status + ')');
+  return res.json();
+}
+
+async function lookup(name) {
+  // 1. Find the best matching Wikipedia article
+  const found = await getJSON('https://en.wikipedia.org/w/api.php?action=opensearch&limit=1&format=json&origin=*&search=' + encodeURIComponent(name));
+  const title = found[1] && found[1][0];
+  if (!title) return null;
+
+  // 2. Get the summary (text, photo, link)
+  const sum = await getJSON('https://en.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(title));
+  if (sum.type === 'disambiguation') return { disambiguation: true, title: sum.title };
+
+  // 3. Get structured facts from Wikidata (optional: page still works if this fails)
+  let birth = null, death = null, awards = null, langs = null;
+  if (sum.wikibase_item) {
+    try {
+      const wd = await getJSON('https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&origin=*&props=claims|sitelinks&ids=' + sum.wikibase_item);
+      const ent = wd.entities[sum.wikibase_item];
+      const claims = ent.claims || {};
+      birth = yearOf(claims, 'P569');
+      death = yearOf(claims, 'P570');
+      awards = (claims.P166 || []).length;
+      langs = Object.keys(ent.sitelinks || {}).filter(k => /wiki$/.test(k) && !NOT_LANGS.includes(k)).length;
+    } catch (e) { /* ignore, show the summary only */ }
+  }
+  return { sum, birth, death, awards, langs };
+}
+
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const name = q.value.trim();
+  if (!name) return;
+  go.disabled = true;
+  out.replaceChildren();
+  setStatus('Searching...');
+  try {
+    const r = await lookup(name);
+    if (!r) { setStatus('No article found for "' + name + '". Check the spelling and try again.', true); return; }
+    if (r.disambiguation) { setStatus('"' + r.title + '" could mean several people. Try the full name.', true); return; }
+    const { sum, birth, death, awards, langs } = r;
+
+    setStatus('');
+    const card = el('div', undefined, 'profile');
+    if (sum.thumbnail) {
+      const img = el('img');
+      img.src = sum.thumbnail.source;
+      img.alt = 'Portrait of ' + sum.title;
+      card.appendChild(img);
+    }
+    const info = el('div');
+    info.appendChild(el('h2', sum.title));
+    if (sum.description) info.appendChild(el('div', sum.description, 'desc'));
+    info.appendChild(el('p', sum.extract));
+    if (sum.content_urls) {
+      const a = el('a', 'Read more on Wikipedia');
+      a.href = sum.content_urls.desktop.page;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      info.appendChild(a);
+    }
+    card.appendChild(info);
+    out.appendChild(card);
+
+    const facts = el('div', undefined, 'facts');
+    if (birth !== null) facts.appendChild(fact(showYear(birth), 'born'));
+    if (death !== null) facts.appendChild(fact(showYear(death), 'died'));
+    if (birth !== null && death !== null) facts.appendChild(fact(death - birth, 'years lived (approx.)'));
+    if (awards) facts.appendChild(fact(awards, 'awards and honors'));
+    if (langs) facts.appendChild(fact(langs, 'Wikipedia languages'));
+    if (facts.children.length) out.appendChild(facts);
+  } catch (err) {
+    setStatus('Something went wrong: ' + err.message + '. Check your connection and try again.', true);
+  } finally {
+    go.disabled = false;
+  }
+});
+</script>
+</body>
+</html>
